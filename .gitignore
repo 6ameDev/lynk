@@ -26,3 +26,9 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# os
+.DS_Store
+
+# foliolens safe copies
+/agent_workspace/

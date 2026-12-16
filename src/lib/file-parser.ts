@@ -59,7 +59,9 @@ function parseXlsx(file: File): Promise<Table[]> {
     return workbook.SheetNames.map(sheetName => {
       const sheet = workbook.Sheets[sheetName];
 
-      const rawRows = XLSX.utils.sheet_to_json(sheet);
+      // Fill empty cells so a row keeps every sheet column with an empty
+      // value — an absent cell must not look like a missing column.
+      const rawRows = XLSX.utils.sheet_to_json(sheet, { defval: "" });
 
       return {
         name: sheetName,

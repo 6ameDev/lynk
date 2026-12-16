@@ -14,9 +14,10 @@ const SHEET_SPECS = {
       "activity",
       "order_type",
       "quantity",
-      "price_per_share_in_usd",
-      "cash_amount_in_usd",
-      "commission_charges_in_usd",
+      "price_per_share",
+      "cash_amount",
+      "commission_charges",
+      "currency",
     ],
     activityMap: {
       "Buy": "BUY",
@@ -29,7 +30,8 @@ const SHEET_SPECS = {
       "date",
       "time_in_utc",
       "activity",
-      "cash_amount_in_usd",
+      "cash_amount",
+      "currency",
     ],
     activityMap: {
       "Deposit": "Deposit",
@@ -44,7 +46,8 @@ const SHEET_SPECS = {
       "time_in_utc",
       "activity",
       "ticker",
-      "gross_cash_amount_in_usd",
+      "gross_cash_amount",
+      "currency",
     ],
     activityMap: {
       "Tax": "Tax",
@@ -56,7 +59,8 @@ const SHEET_SPECS = {
 
 type Result = {
   rows?: Row[];
-  errors?: string[];
+  activityErrors?: string[];
+  dateErrors?: string[];
 };
 
 export const vestedProcessor: BrokerProcessor = {
@@ -80,8 +84,11 @@ export const vestedProcessor: BrokerProcessor = {
       }
 
       const result = processSheet(table.name, rows);
-      if (result.errors) {
-        throw new Error(`Unsupported Vested ${table.name} activities: ${[...result.errors].join(", ")}`);
+      if (result.activityErrors) {
+        throw new Error(`Unsupported Vested ${table.name} activities: ${result.activityErrors.join(", ")}`);
+      }
+      if (result.dateErrors) {
+        throw new Error(`Unrecognized date format in Vested ${table.name} sheet: ${result.dateErrors.join(", ")}`);
       }
 
       if (result.rows) {
@@ -131,28 +138,92 @@ function processSheet(sheetName: string, rows: Record<string, any>[]): Result {
   if (!sheetSpec) return {};
 
   // Verify activities are supported
-  const invalid = new Set(
+  const invalidActivities = new Set(
     rows
       .map(row => String(row.activity || "").trim())
       .filter(activity => !(activity in sheetSpec.activityMap))
   );
 
-  if (invalid.size) return { errors: Array.from(invalid) };
+  if (invalidActivities.size) return { activityErrors: Array.from(invalidActivities) };
+
+  const invalidDates = new Set<string>();
 
   const outputRows = rows.map(r => {
+    const date = normalizeDate(r.date);
+    if (!date) invalidDates.add(String(r.date ?? "").trim());
+
     const txn = {
-      date: new Date(r.date).toISOString().slice(0, 10),
+      date: date ?? "",
       activityType: sheetSpec.activityMap[r.activity as keyof typeof sheetSpec.activityMap],
       symbol: r.ticker ?? "",
       quantity: r.quantity ? Number(r.quantity) : null,
-      unitPrice: Math.abs(Number(r.price_per_share_in_usd ?? r.cash_amount_in_usd ?? r.gross_cash_amount_in_usd)),
-      amount: Math.abs(Number(r.cash_amount_in_usd ?? r.gross_cash_amount_in_usd)),
-      currency: "USD",
-      fee: Number(r.commission_charges_in_usd ?? 0),
+      unitPrice: Math.abs(Number(r.price_per_share || r.cash_amount || r.gross_cash_amount)),
+      amount: Math.abs(Number(r.cash_amount || r.gross_cash_amount)),
+      currency: normalizeCurrency(r.currency),
+      fee: Number(r.commission_charges || 0),
     };
 
     return { transaction: txn, error: ""};
   });
 
+  if (invalidDates.size) return { dateErrors: Array.from(invalidDates) };
+
   return { rows: outputRows };
+}
+
+const MONTHS: Record<string, string> = {
+  jan: "01", january: "01",
+  feb: "02", february: "02",
+  mar: "03", march: "03",
+  apr: "04", april: "04",
+  may: "05",
+  jun: "06", june: "06",
+  jul: "07", july: "07",
+  aug: "08", august: "08",
+  sep: "09", september: "09",
+  oct: "10", october: "10",
+  nov: "11", november: "11",
+  dec: "12", december: "12",
+};
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+const MONTH_NAME_DATE = /^([A-Za-z]+)\s+(\d{1,2}),\s*(\d{4})$/;
+
+// Handles the known Vested date formats without timezone conversion:
+//   "YYYY-MM-DD" (ISO) and "Mon DD, YYYY" (e.g. "Oct 31, 2022").
+// Returns null for anything unrecognized so callers can fail loudly
+// instead of silently landing rows on the wrong day.
+function normalizeDate(value: unknown): string | null {
+  const raw = String(value ?? "").trim();
+
+  if (ISO_DATE.test(raw)) {
+    return isValidCalendarDate(raw) ? raw : null;
+  }
+
+  const match = raw.match(MONTH_NAME_DATE);
+  if (match) {
+    const month = MONTHS[match[1].toLowerCase()];
+    if (month) {
+      const iso = `${match[3]}-${month}-${match[2].padStart(2, "0")}`;
+      return isValidCalendarDate(iso) ? iso : null;
+    }
+  }
+
+  return null;
+}
+
+function isValidCalendarDate(iso: string): boolean {
+  const [year, month, day] = iso.split("-").map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+
+  return (
+    date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === day
+  );
+}
+
+function normalizeCurrency(value: unknown): string {
+  const currency = String(value ?? "").trim().toUpperCase();
+  return currency || "USD";
 }
