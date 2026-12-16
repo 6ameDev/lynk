@@ -152,10 +152,16 @@ function processSheet(sheetName: string, rows: Record<string, any>[]): Result {
     const date = normalizeDate(r.date);
     if (!date) invalidDates.add(String(r.date ?? "").trim());
 
+    const activityType = sheetSpec.activityMap[r.activity as keyof typeof sheetSpec.activityMap];
+
     const txn = {
       date: date ?? "",
-      activityType: sheetSpec.activityMap[r.activity as keyof typeof sheetSpec.activityMap],
-      symbol: r.ticker ?? "",
+      activityType,
+      // Interest is a cash activity, but Vested's new export backfills a
+      // bogus ticker (e.g. SLAIY) on legacy interest rows. Ignore it so
+      // symbols and dedupe fingerprints stay aligned with previously
+      // imported rows, which were stored with an empty symbol.
+      symbol: activityType === "Interest" ? "" : r.ticker ?? "",
       quantity: r.quantity ? Number(r.quantity) : null,
       unitPrice: Math.abs(Number(r.price_per_share || r.cash_amount || r.gross_cash_amount)),
       amount: Math.abs(Number(r.cash_amount || r.gross_cash_amount)),

@@ -193,6 +193,39 @@ describe('vestedProcessor', () => {
         expect(currencies).toEqual(['USD', 'USD']);
     });
 
+    it('should ignore the ticker on interest rows (Vested backfills a bogus symbol)', async () => {
+        const incomeRows = [
+            {
+                'Date': '2023-06-01',
+                'Time (in UTC)': '10:00:00 AM',
+                'Activity': 'Interest',
+                'Ticker': 'SLAIY',
+                'Gross Cash Amount': '0.17',
+                'Currency': 'USD',
+            },
+            {
+                'Date': '2023-06-01',
+                'Time (in UTC)': '10:00:00 AM',
+                'Activity': 'Dividend',
+                'Ticker': 'MSFT',
+                'Gross Cash Amount': '6.04',
+                'Currency': 'USD',
+            },
+        ];
+
+        (parseFile as any).mockResolvedValue([
+            { name: 'Income', rawRows: incomeRows, rows: [] },
+        ]);
+
+        const result = await vestedProcessor.process({ configs: {} as any, file: mockFile });
+
+        const symbolsByActivity = Object.fromEntries(
+            result.tables[0].rows.map(row => [row.transaction?.activityType, row.transaction?.symbol])
+        );
+        expect(symbolsByActivity['Interest']).toBe('');
+        expect(symbolsByActivity['Dividend']).toBe('MSFT');
+    });
+
     it('should throw an error for unrecognized date formats', async () => {
         const transfersRows = [
             {
